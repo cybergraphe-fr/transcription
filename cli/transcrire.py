@@ -51,6 +51,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("-m", "--model", default="large-v3")
     result.add_argument("-s", "--speakers", default=None, metavar="N|auto")
     result.add_argument("-t", "--title", default="")
+    result.add_argument("--prompt", help="Vocabulaire attendu et noms propres pour Whisper")
+    result.add_argument("--render-only", action="store_true", help="Refaire les rendus depuis segments.json dans -o")
     result.add_argument("-w", "--words", action="store_true", help="Ajouter les timecodes par mot")
     result.add_argument("-g", "--gap", type=float, default=120, help="Tolérance de regroupement en secondes")
     result.add_argument("--metube-url", default=None)
@@ -276,6 +278,50 @@ def export_skill(directory: str) -> int:
     return 0
 
 
+def recording_base(first: str, count: int) -> str:
+    base = safe_base(Path(first).stem)
+    return f"{base}_et_{count}_morceaux" if count > 1 else base
+
+
+def render_only(output: Path, title: str, names: dict[str, str]) -> int:
+    paths = [output / "segments.json"]
+    paths.extend(sorted(p for p in output.glob("enregistrement-*/segments.json")
+                        if re.fullmatch(r"enregistrement-[0-9]+", p.parent.name)))
+    found = False
+    for path in paths:
+        if not path.is_file():
+            continue
+        found = True
+        folder = path.parent
+        base, source = "transcription", "segments.json"
+        parts_path = folder / "parts.json"
+        parts = json.loads(parts_path.read_text(encoding="utf-8")) if parts_path.is_file() else []
+        if parts:
+            first = parts[0].get("path") or parts[0]["name"]
+            base = "transcription_" + recording_base(first, len(parts))
+            source = media_description(first, len(parts)) if len(parts) > 1 else f"fichier `{Path(first).name}`"
+
+        previous = folder / f"{base}.md"
+        if not previous.is_file():
+            previous = next(iter(sorted(folder.glob("transcription_*.md"))), None)
+        old_title = ""
+        if previous:
+            base = previous.stem
+            with previous.open(encoding="utf-8") as handle:
+                old_title = handle.readline().strip().removeprefix("# Transcription - ")
+                handle.readline()
+                line = handle.readline().strip()
+                if line.startswith("**Source** : "):
+                    source = line.removeprefix("**Source** : ").rsplit(", durée ", 1)[0]
+        heading = title or old_title or base.removeprefix("transcription_")
+        if folder != output and (title or not old_title):
+            heading += f" (enregistrement {folder.name.split('-')[-1]})"
+        render_segments(path, folder, base, heading, source, names)
+    if not found:
+        raise ValueError(f"Aucun segments.json trouvé dans {output} ou ses sous-dossiers enregistrement-N/")
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
     if args.export_skill:
         return export_skill(args.export_skill)
@@ -287,6 +333,8 @@ def run(args: argparse.Namespace) -> int:
         if not args.speakers.isdigit() or int(args.speakers) < 1:
             raise ValueError("--speakers attend N ou auto")
     names = parse_names(args.names)
+    if args.render_only:
+        return render_only(Path(args.out or "/out"), args.title, names)
     files, url_description = collect_inputs(args)
     output = Path(args.out or f"/out/transcription-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
     output.mkdir(parents=True, exist_ok=True)
@@ -307,9 +355,7 @@ def run(args: argparse.Namespace) -> int:
         parts = group["files"]
         (group_output / "parts.json").write_text(json.dumps(parts, ensure_ascii=False, indent=1), encoding="utf-8")
         first_path = parts[0]["path"]
-        base = safe_base(Path(first_path).stem)
-        if len(parts) > 1:
-            base = f"{base}_et_{len(parts)}_morceaux"
+        base = recording_base(first_path, len(parts))
         title = args.title or base
         if len(groups) > 1:
             title = f"{title} (enregistrement {index})"
@@ -318,7 +364,7 @@ def run(args: argparse.Namespace) -> int:
         audio = extract_audio(parts, group_output)
         print(
             f"== transcription faster-whisper {args.model} (langue {args.lang}) : "
-            "compter environ 1 fois la durée de l'audio"
+            "sur 12 cœurs avec large-v3 en int8, compter 2 à 3 fois la durée de l'audio"
         )
         segments_path = group_output / "segments.json"
         transcribe_audio(
@@ -329,6 +375,7 @@ def run(args: argparse.Namespace) -> int:
             word_timestamps=args.words,
             compute_type=args.compute_type,
             threads=args.threads,
+            initial_prompt=args.prompt,
         )
         if args.speakers:
             print(f"== locuteurs ({args.speakers})")

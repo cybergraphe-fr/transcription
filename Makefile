@@ -1,5 +1,5 @@
 IMAGE ?= registry.cybergraphe.fr/transcription
-VERSION ?= 1.0.2
+VERSION ?= 1.0.3
 
 .PHONY: build test push release
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-IMAGE=${TRANSCRIPTION_IMAGE:-registry.cybergraphe.fr/transcription:1.0.2}
+IMAGE=${TRANSCRIPTION_IMAGE:-registry.cybergraphe.fr/transcription:1.0.3}
 ROOT=$(pwd)
 OUT=$ROOT/transcriptions
 PREVIOUS=

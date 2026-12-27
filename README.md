@@ -2,35 +2,49 @@
 
 Cette image transcrit localement des fichiers audio, des vidéos, des dossiers de morceaux et des URL avec faster-whisper sur CPU. Elle regroupe les vidéos auto-découpées, attribue optionnellement les locuteurs avec resemblyzer et produit des rendus relisibles.
 
-Code source : https://github.com/cybergraphe-fr/transcription (licence MIT). Image prête à l'emploi : `registry.cybergraphe.fr/transcription:1.0.2`. Guide pas à pas pour un nouvel utilisateur : `TUTORIEL.md`. L'installation ne touche rien d'existant sur votre machine : voir la partie 2 du tutoriel.
+Code source : https://github.com/cybergraphe-fr/transcription (licence MIT). Image prête à l'emploi : `registry.cybergraphe.fr/transcription:1.0.3`. Guide pas à pas pour un nouvel utilisateur : `TUTORIEL.md`. L'installation ne touche rien d'existant sur votre machine : voir la partie 2 du tutoriel.
 
 ## Prérequis
 
 Il faut Docker, une machine amd64 et idéalement 10 Go de RAM pour `large-v3`. Le premier lancement télécharge environ 3 Go de modèle dans le volume de cache. Le traitement est CPU et aucun modèle Whisper n'est embarqué dans l'image.
 
+Sur 12 cœurs avec `large-v3` en `int8`, comptez 2 à 3 fois la durée de l’audio. En production, le 26 décembre 2026, 34 minutes d’audio ont demandé 87 minutes de reconnaissance et 7 minutes d’attribution des voix.
+
 ## Installation en trois commandes
 
 ```sh
 mkdir -p transcriptions
-docker pull registry.cybergraphe.fr/transcription:1.0.2
+docker pull registry.cybergraphe.fr/transcription:1.0.3
 docker volume create cybergraphe-transcription-cache
 ```
 
 ## Exemples
 
 ```sh
-docker run --rm -v "$PWD:/in:ro" -v "$PWD/transcriptions:/out" -v cybergraphe-transcription-cache:/cache registry.cybergraphe.fr/transcription:1.0.2 /in/reunion.m4a
-docker run --rm -v "$PWD:/in:ro" -v "$PWD/transcriptions:/out" -v cybergraphe-transcription-cache:/cache registry.cybergraphe.fr/transcription:1.0.2 /in/ray-ban/ -s auto --names '{"S1":"Alice","S2":"Bob"}'
-docker run --rm -v "$PWD:/in:ro" -v "$PWD/transcriptions:/out" -v cybergraphe-transcription-cache:/cache registry.cybergraphe.fr/transcription:1.0.2 'https://exemple.invalid/video'
-docker run --rm -v "$PWD:/in:ro" -v "$PWD/transcriptions:/out" -v cybergraphe-transcription-cache:/cache registry.cybergraphe.fr/transcription:1.0.2 /in/reunion.mp4 -s 2 -w
+docker run --rm -v "$PWD:/in:ro" -v "$PWD/transcriptions:/out" -v cybergraphe-transcription-cache:/cache registry.cybergraphe.fr/transcription:1.0.3 /in/reunion.m4a
+docker run --rm -v "$PWD:/in:ro" -v "$PWD/transcriptions:/out" -v cybergraphe-transcription-cache:/cache registry.cybergraphe.fr/transcription:1.0.3 /in/ray-ban/ -s auto --names '{"S1":"Alice","S2":"Bob"}'
+docker run --rm -v "$PWD:/in:ro" -v "$PWD/transcriptions:/out" -v cybergraphe-transcription-cache:/cache registry.cybergraphe.fr/transcription:1.0.3 'https://exemple.invalid/video'
+docker run --rm -v "$PWD:/in:ro" -v "$PWD/transcriptions:/out" -v cybergraphe-transcription-cache:/cache registry.cybergraphe.fr/transcription:1.0.3 /in/reunion.mp4 -s 2 -w
 ```
 
 Le fichier `.srt` produit contient les sous-titres. Les options utiles sont `-l fr|en|auto`, `-m large-v3|medium`, `-s N|auto`, `-t "titre"`, `-w`, `-g 120`, `--compute-type int8` et `--threads N`. Pour conserver l'interface courte, installe aussi `skill/transcrire.sh` dans un dossier de commandes.
 
+## Vocabulaire et corrections
+
+Ajoutez `--prompt "Cybergraphe, diarisation, WebRTC"` à la commande de transcription pour indiquer à Whisper les noms propres et les termes attendus.
+
+Après correction de `segments.json`, montez le dossier de sortie du premier passage et lancez la commande suivante.
+
+```sh
+docker run --rm -v "$PWD/transcriptions:/out" registry.cybergraphe.fr/transcription:1.0.3 --render-only -o /out -t "Entretien" --names '{"S1":"Animation","S2":"Invité"}'
+```
+
+`--render-only` relit `segments.json` dans le dossier indiqué par `-o` ou dans ses sous-dossiers `enregistrement-N/`. Il réécrit les fichiers Markdown, CSV, SRT et TXT sans modifier le JSON. Aucun média, téléchargement ou modèle n’est nécessaire.
+
 ## Installer le skill Claude Code
 
 ```sh
-docker run --rm -v ~/.claude/skills:/export registry.cybergraphe.fr/transcription:1.0.2 --export-skill /export/transcription
+docker run --rm -v ~/.claude/skills:/export registry.cybergraphe.fr/transcription:1.0.3 --export-skill /export/transcription
 ```
 
 ## Stack technique

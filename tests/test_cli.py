@@ -1,18 +1,92 @@
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "cli"))
 
 from group_parts import group_files
 from render import render_segments
+from transcribe import transcribe_audio
+from transcrire import main
 
 
 class TranscriptionToolsTest(unittest.TestCase):
+    def test_whisper_options(self):
+        whisper = Mock()
+        model = whisper.WhisperModel.return_value
+        model.transcribe.return_value = ([], SimpleNamespace(language="fr", language_probability=1, duration=0))
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {"faster_whisper": whisper}):
+            for prompt in (None, "WebRTC, diarisation."):
+                transcribe_audio("clip.wav", Path(directory) / "segments.json", initial_prompt=prompt)
+                options = model.transcribe.call_args.kwargs
+                self.assertIs(options["condition_on_previous_text"], False)
+                self.assertEqual(options["initial_prompt"], prompt)
+
+    def test_render_only_names_and_title(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            path = output / "segments.json"
+            original = json.dumps({"segments": [
+                {"start": 0, "end": 1, "speaker": "S1", "text": "Bonjour."},
+                {"start": 1, "end": 2, "speaker": "Invité", "text": "Merci."},
+            ]})
+            path.write_text(original, encoding="utf-8")
+            with patch("transcrire.collect_inputs") as collect, patch("transcrire.transcribe_audio") as transcribe:
+                self.assertEqual(main(["--render-only", "-o", directory, "-t", "Entretien",
+                                       "--names", '{"S1":"Animation"}']), 0)
+                collect.assert_not_called()
+                transcribe.assert_not_called()
+            for ext in ("md", "csv", "srt", "txt"):
+                text = (output / f"transcription.{ext}").read_text(encoding="utf-8")
+                self.assertIn("Animation", text)
+                self.assertIn("Invité", text)
+            self.assertIn("# Transcription - Entretien", (output / "transcription.md").read_text(encoding="utf-8"))
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_render_only_groups_and_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first, second = [Path(directory) / f"enregistrement-{i}" for i in (1, 2)]
+            for folder in (first, second):
+                folder.mkdir()
+                (folder / "segments.json").write_text('{"segments":[]}', encoding="utf-8")
+            render_segments(first / "segments.json", first, "transcription_clip", "Test", "média en ligne")
+            md = first / "transcription_clip.md"
+            original = md.read_text(encoding="utf-8")
+            (first / "transcription_clip.txt").unlink()
+            (second / "parts.json").write_text('[{"name":"extrait.wav"}]', encoding="utf-8")
+            with patch("transcrire.subprocess.run") as run:
+                self.assertEqual(main(["--render-only", "-o", directory]), 0)
+                run.assert_not_called()
+            self.assertTrue((first / "transcription_clip.txt").is_file())
+            self.assertEqual(md.read_text(encoding="utf-8"), original)
+            self.assertIn("extrait.wav", (second / "transcription_extrait.md").read_text(encoding="utf-8"))
+
+    def test_render_only_missing_segments(self):
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stderr", new_callable=io.StringIO) as error:
+            self.assertNotEqual(main(["--render-only", "-o", directory]), 0)
+            self.assertIn("Aucun segments.json", error.getvalue())
+
+    def test_prompt(self):
+        group = {"id": 1, "start": "", "total_duration": 1,
+                 "files": [{"path": "clip.wav", "start_source": "mtime"}]}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("transcrire.group_files", return_value=[group]),
+            patch("transcrire.media_description"),
+            patch("transcrire.extract_audio"),
+            patch("transcrire.transcribe_audio") as transcribe,
+            patch("transcrire.render_segments"),
+        ):
+            prompt = "WebRTC, diarisation."
+            self.assertEqual(main([__file__, "-o", directory, "--prompt", prompt]), 0)
+            self.assertEqual(transcribe.call_args.kwargs["initial_prompt"], prompt)
+
     def test_group_parts_with_injected_durations(self):
         files = [
             "/tmp/20260917_120200_camera.mp4",

@@ -19,6 +19,7 @@ def transcribe_audio(
     word_timestamps: bool = False,
     compute_type: str = "int8",
     threads: int = 1,
+    initial_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Transcrit un WAV 16 kHz mono et écrit le JSON métier."""
 
@@ -37,6 +38,8 @@ def transcribe_audio(
         str(wav_path),
         language=lang,
         beam_size=5,
+        condition_on_previous_text=False,
+        initial_prompt=initial_prompt,
         vad_filter=True,
         word_timestamps=word_timestamps,
     )
